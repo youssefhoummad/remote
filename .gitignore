@@ -1,0 +1,7 @@
+out/
+*.apk
+*.idsig
+*.keystore
+*.jks
+*.p12
+*.log
