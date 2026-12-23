@@ -70,31 +70,32 @@ class Discovery {
     static void ssdp(Map<String, String> info) throws Exception {
         String[] sts = {"ssdp:all", "urn:samsung.com:device:RemoteControlReceiver:1", "urn:dial-multiscreen-org:service:dial:1", "roku:ecp"};
         DatagramSocket s = new DatagramSocket();
-        s.setSoTimeout(500);
-        InetAddress g = InetAddress.getByName("239.255.255.250");
-        for (int r = 0; r < 2; r++) for (String st : sts) {
-            String m = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: " + st + "\r\n\r\n";
-            byte[] b = m.getBytes("UTF-8");
-            s.send(new DatagramPacket(b, b.length, g, 1900));
-        }
-        long end = System.currentTimeMillis() + 2500;
-        byte[] buf = new byte[2048];
-        while (System.currentTimeMillis() < end) {
-            try {
-                DatagramPacket p = new DatagramPacket(buf, buf.length);
-                s.receive(p);
-                String ip = p.getAddress().getHostAddress();
-                if (!SamsungWs.isPrivate(ip)) continue;
-                String t = new String(p.getData(), 0, p.getLength(), "UTF-8");
-                String server = header(t, "SERVER");
-                if (server == null) server = header(t, "ST");
-                String loc = header(t, "LOCATION");
-                if (loc != null && !ssdpLocs.containsKey(ip)) ssdpLocs.put(ip, loc);
-                String old = info.get(ip);
-                info.put(ip, server != null ? server : (old != null ? old : ""));
-            } catch (SocketTimeoutException e) {}
-        }
-        s.close();
+        try {
+            s.setSoTimeout(500);
+            InetAddress g = InetAddress.getByName("239.255.255.250");
+            for (int r = 0; r < 2; r++) for (String st : sts) {
+                String m = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: " + st + "\r\n\r\n";
+                byte[] b = m.getBytes("UTF-8");
+                s.send(new DatagramPacket(b, b.length, g, 1900));
+            }
+            long end = System.currentTimeMillis() + 2500;
+            byte[] buf = new byte[2048];
+            while (System.currentTimeMillis() < end) {
+                try {
+                    DatagramPacket p = new DatagramPacket(buf, buf.length);
+                    s.receive(p);
+                    String ip = p.getAddress().getHostAddress();
+                    if (!SamsungWs.isPrivate(ip)) continue;
+                    String t = new String(p.getData(), 0, p.getLength(), "UTF-8");
+                    String server = header(t, "SERVER");
+                    if (server == null) server = header(t, "ST");
+                    String loc = header(t, "LOCATION");
+                    if (loc != null && !ssdpLocs.containsKey(ip)) ssdpLocs.put(ip, loc);
+                    String old = info.get(ip);
+                    info.put(ip, server != null ? server : (old != null ? old : ""));
+                } catch (SocketTimeoutException e) {}
+            }
+        } finally { try { s.close(); } catch (Exception e) {} }
     }
 
     static String header(String t, String name) {

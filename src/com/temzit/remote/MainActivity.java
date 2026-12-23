@@ -66,6 +66,18 @@ public class MainActivity extends Activity {
 
     String pref(String k) { return getSharedPreferences("p", 0).getString(k, ""); }
 
+    /** Version name read from the installed package, so a label can never go stale. */
+    String ver() {
+        try {
+            android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return pi.versionName == null ? "" : pi.versionName;
+        } catch (Exception e) { return ""; }
+    }
+    /** The probe code saved for this device, or -1. */
+    int probeSelOf(int dev) { try { return pref("pc_" + dev).length() > 0 ? Integer.parseInt(pref("pc_" + dev)) : -1; } catch (Exception e) { return -1; } }
+    /** The StarSat code set saved for this device, or 0. */
+    int setOf(int dev) { try { return pref("set_" + dev).length() > 0 ? Integer.parseInt(pref("set_" + dev)) : 0; } catch (Exception e) { return 0; } }
+
     // ---------- probe position, kept per device (pi_ = last index sent, pt_ = total at that time) ----------
     int probeSavedIdx(int dev) { try { return Integer.parseInt(pref("pi_" + dev)); } catch (Exception e) { return -1; } }
     int probeSavedTotal(int dev) { try { return Integer.parseInt(pref("pt_" + dev)); } catch (Exception e) { return -1; } }
@@ -77,7 +89,14 @@ public class MainActivity extends Activity {
         String cur = pref("ps_" + dev);
         String entry = idx + "|" + label;
         if (cur.equals(entry) || cur.endsWith("\n" + entry) || cur.contains("\n" + entry + "\n")) return;
-        getSharedPreferences("p", 0).edit().putString("ps_" + dev, cur.length() == 0 ? entry : cur + "\n" + entry).apply();
+        String nv = cur.length() == 0 ? entry : cur + "\n" + entry;
+        String[] lines = nv.split("\n");
+        if (lines.length > 40) {   // keep the list bounded; oldest entries drop off
+            StringBuilder sb = new StringBuilder();
+            for (int i = lines.length - 40; i < lines.length; i++) { if (sb.length() > 0) sb.append('\n'); sb.append(lines[i]); }
+            nv = sb.toString();
+        }
+        getSharedPreferences("p", 0).edit().putString("ps_" + dev, nv).apply();
     }
     int probeHistoryCount(int dev) { String c = pref("ps_" + dev); return c.length() == 0 ? 0 : c.split("\n").length; }
     String probeInUse(int dev) {
@@ -158,15 +177,20 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "لم يتم العثور على مرسل الأشعة تحت الحمراء", Toast.LENGTH_LONG).show();
             return;
         }
-        if ((dev == STR || dev == HAI) && probeSel >= 0 && POWER.equals(key)) { if (transmitProbe(probeSel)) status("v11.0 · Power: " + Probe.L.get(probeSel).label); return; }
+        if ((dev == STR || dev == HAI) && probeSelOf(dev) >= 0 && POWER.equals(key)) {
+            Probe.setMode(dev == HAI ? 1 : 0);
+            int pSel = probeSelOf(dev);
+            if (pSel < Probe.count() && transmitProbe(pSel)) status("v" + ver() + " · Power: " + Probe.L.get(pSel).label);
+            return;
+        }
         int[] p = new int[2 + 64 + 1 + 1];
         int n = 0;
         int a, c;
         int[] sfr = null;
         if (dev == SAM) { a = 0x07; c = samCode(key); p[n++] = 4500; p[n++] = 4500; }
         else if (dev == STR) {
-            sfr = StarSets.frame(curSet, key);
-            if (probeSel >= 0) { status("الزر غير متوفر: تم حفظ كود الطاقة فقط من الفحص التلقائي"); return; }
+            sfr = StarSets.frame(setOf(dev), key);
+            if (probeSelOf(dev) >= 0) { status("الزر غير متوفر: تم حفظ كود الطاقة فقط من الفحص التلقائي"); return; }
             if (sfr == null) { status("هذا الزر غير متوفر في مجموعة الأكواد المختارة"); return; }
             a = sfr[0]; c = sfr[2]; p[n++] = 9000; p[n++] = 4500;
         }
@@ -191,7 +215,7 @@ public class MainActivity extends Activity {
                 if (alt.length > out.length) alt[alt.length - 1] = v == 2 ? (int) Math.round(40000 * (double) f / 1000000.0) : 40000;
                 ir.transmit(f, alt);
             }
-            status("v11.0 · IR تم الإرسال: " + key + " (" + f / 1000 + " kHz, وضع " + v + ")");
+            status("v" + ver() + " · IR تم الإرسال: " + key + " (" + f / 1000 + " kHz, وضع " + v + ")");
         } catch (Exception e) {
             String m = "فشل إرسال IR: " + e.getClass().getSimpleName() + (e.getMessage() != null ? " " + e.getMessage() : "");
             status(m);
@@ -273,7 +297,7 @@ public class MainActivity extends Activity {
             root.addView(row);
         }
         TextView ver = new TextView(this);
-        ver.setText("الإصدار 11.0");
+        ver.setText("الإصدار " + ver());
         ver.setTextSize(12); ver.setTextColor(0xFF9A9A9A); ver.setGravity(Gravity.CENTER);
         ver.setPadding(0, dp(24), 0, 0);
         root.addView(ver, new LinearLayout.LayoutParams(-1, -2));
@@ -419,7 +443,7 @@ public class MainActivity extends Activity {
         statusTv.setTextSize(11); statusTv.setTextColor(0xFF777777); statusTv.setGravity(Gravity.CENTER);
         statusTv.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         statusTv.setPadding(dp(8), dp(4), dp(8), 0);
-        String stTxt = "v11.0 · " + (ir != null && ir.hasIrEmitter() ? "مرسل IR جاهز" : "لم يتم العثور على مرسل IR في هذا الهاتف");
+        String stTxt = "v" + ver() + " · " + (ir != null && ir.hasIrEmitter() ? "مرسل IR جاهز" : "لم يتم العثور على مرسل IR في هذا الهاتف");
         if (kind == STR) stTxt += " · " + (probeSel >= 0 ? "كود الفحص رقم " + (probeSel + 1) : "مجموعة الأكواد رقم " + (curSet + 1));
         if (kind == HAI) stTxt += " · " + (probeSel >= 0 ? "كود الفحص رقم " + (probeSel + 1) : "مجموعة Haier NEC (العنوان 04)");
         statusTv.setText(stTxt);
@@ -625,6 +649,26 @@ public class MainActivity extends Activity {
 
     boolean autoTried = false;
 
+    /** Repeating senders that are currently holding a key down. */
+    final java.util.Set<RepeatTouch> repeats = new java.util.HashSet<>();
+
+    @Override protected void onPause() {
+        super.onPause();
+        // a held key or a running probe must not keep firing IR once the app is in the background
+        for (RepeatTouch r : new ArrayList<>(repeats)) r.cancel();
+        repeats.clear();
+        stopProbe();
+        probeRun = false;
+    }
+
+    @Override protected void onDestroy() {
+        stopProbe();
+        for (RepeatTouch r : new ArrayList<>(repeats)) r.cancel();
+        repeats.clear();
+        if (ws != null) { ws.close(); ws = null; }
+        super.onDestroy();
+    }
+
     void discover(final String name, final int dev, final boolean silent) {
         Discovery.run(this, list -> {
             List<Discovery.Dev> sams = new ArrayList<>();
@@ -634,7 +678,7 @@ public class MainActivity extends Activity {
     }
 
     void attach(String name, int dev, Discovery.Dev d) {
-        getSharedPreferences("p", 0).edit().putString("ip_" + dev, d.ip).putString("pr_" + dev, d.proto).putString("sam_token", "").apply();
+        getSharedPreferences("p", 0).edit().putString("ip_" + dev, d.ip).putString("pr_" + dev, d.proto).putString("samtok_" + d.ip, "").remove("sam_token").apply();
         if (ws != null) { ws.close(); ws = null; }
         Toast.makeText(this, "تم ربط " + d.ip + " بالتلفاز: التحكم عبر WiFi", Toast.LENGTH_LONG).show();
         if (inRemote) showRemote(name, dev);
@@ -729,7 +773,13 @@ public class MainActivity extends Activity {
                 android.content.SharedPreferences sp = getSharedPreferences("p", 0);
                 StringBuilder sb = new StringBuilder();
                 for (String s : sp.getString("custom", "").split(",")) if (s.length() > 0 && !s.equals("" + id)) { if (sb.length() > 0) sb.append(","); sb.append(s); }
-                sp.edit().putString("custom", sb.toString()).remove("name_" + id).remove("kind_" + id).remove("ip_" + id).remove("pr_" + id).remove("set_" + id).apply();
+                android.content.SharedPreferences.Editor ed = sp.edit();
+                ed.putString("custom", sb.toString());
+                // every per-device value goes with the device, so nothing stale can come back
+                for (String k : new String[]{"name_", "kind_", "ip_", "pr_", "set_", "pc_", "pl_", "pi_", "pt_", "ps_"})
+                    ed.remove(k + id);
+                ed.apply();
+                if (ws != null) { ws.close(); ws = null; }
                 showHome();
             }).setNegativeButton("إلغاء", null).show();
     }
@@ -819,7 +869,7 @@ public class MainActivity extends Activity {
         statusTv = new TextView(this);
         statusTv.setTextSize(11); statusTv.setTextColor(0xFF777777); statusTv.setGravity(Gravity.CENTER);
         statusTv.setPadding(0, dp(12), 0, 0);
-        statusTv.setText("v11.0 · " + (ir != null && ir.hasIrEmitter() ? "مرسل IR جاهز" : "لم يتم العثور على مرسل IR في هذا الهاتف"));
+        statusTv.setText("v" + ver() + " · " + (ir != null && ir.hasIrEmitter() ? "مرسل IR جاهز" : "لم يتم العثور على مرسل IR في هذا الهاتف"));
         body.addView(statusTv, new LinearLayout.LayoutParams(-1, -2));
 
         body.addView(new View(this), new LinearLayout.LayoutParams(-1, 0, 1));
@@ -1077,7 +1127,7 @@ public class MainActivity extends Activity {
         statusTv = new TextView(this);
         statusTv.setTextSize(11); statusTv.setTextColor(0xFF777777); statusTv.setGravity(Gravity.CENTER);
         statusTv.setPadding(0, dp(10), 0, 0);
-        statusTv.setText("v11.0 · كل اختبار يرسل زر الطاقة فقط · الموضع محفوظ تلقائيا لكل جهاز");
+        statusTv.setText("v" + ver() + " · كل اختبار يرسل زر الطاقة فقط · الموضع محفوظ تلقائيا لكل جهاز");
         body.addView(statusTv, new LinearLayout.LayoutParams(-1, -2));
 
         body.addView(new View(this), new LinearLayout.LayoutParams(-1, 0, 1));
@@ -1106,13 +1156,16 @@ public class MainActivity extends Activity {
 
     void diag(final int dev) {
         StringBuilder sb = new StringBuilder();
-        sb.append("الإصدار: 11.0\nالهاتف: ").append(Build.MANUFACTURER).append(" ").append(Build.MODEL).append("\nأندرويد: ").append(Build.VERSION.RELEASE).append(" (API ").append(Build.VERSION.SDK_INT).append(")\n");
+        sb.append("الإصدار: ").append(ver()).append("\nالهاتف: ").append(Build.MANUFACTURER).append(" ").append(Build.MODEL).append("\nأندرويد: ").append(Build.VERSION.RELEASE).append(" (API ").append(Build.VERSION.SDK_INT).append(")\n");
         sb.append("خدمة IR: ").append(ir == null ? "غير موجودة" : "موجودة").append("\n");
         sb.append("مرسل IR: ").append(ir != null && ir.hasIrEmitter() ? "موجود" : "غير موجود").append("\n");
         try {
-            ConsumerIrManager.CarrierFrequencyRange[] r = ir.getCarrierFrequencies();
-            if (r == null || r.length == 0) sb.append("الترددات: لا شيء\n");
-            else for (ConsumerIrManager.CarrierFrequencyRange x : r) sb.append("الترددات: ").append(x.getMinFrequency()).append(" - ").append(x.getMaxFrequency()).append(" Hz\n");
+            if (ir == null) sb.append("الترددات: لا توجد خدمة IR\n");
+            else {
+                ConsumerIrManager.CarrierFrequencyRange[] r = ir.getCarrierFrequencies();
+                if (r == null || r.length == 0) sb.append("الترددات: لا شيء\n");
+                else for (ConsumerIrManager.CarrierFrequencyRange x : r) sb.append("الترددات: ").append(x.getMinFrequency()).append(" - ").append(x.getMaxFrequency()).append(" Hz\n");
+            }
         } catch (Exception e) { sb.append("الترددات: خطأ ").append(e.getClass().getSimpleName()).append("\n"); }
         sb.append("الوضع الحالي: ").append(VNAMES[variant()]).append("\n\nإذا لم يستجب الجهاز جرب وضعا آخر ثم اضغط اختبار (زر التشغيل).");
         new android.app.AlertDialog.Builder(this).setTitle("تشخيص IR").setMessage(sb.toString())
@@ -1120,7 +1173,7 @@ public class MainActivity extends Activity {
             .setNeutralButton("تغيير الوضع", (d, w) -> {
                 int nv = (variant() + 1) % 3;
                 getSharedPreferences("p", 0).edit().putInt("irv8", nv).apply();
-                status("v11.0 · وضع IR: " + VNAMES[nv]);
+                status("v" + ver() + " · وضع IR: " + VNAMES[nv]);
                 Toast.makeText(this, "الوضع: " + VNAMES[nv], Toast.LENGTH_LONG).show();
             })
             .setNegativeButton("إغلاق", null).show();
@@ -1159,6 +1212,8 @@ public class MainActivity extends Activity {
     class RepeatTouch implements View.OnTouchListener {
         int dev; String id; boolean rep; Runnable loop;
         RepeatTouch(int dev, String id, boolean rep) { this.dev = dev; this.id = id; this.rep = rep; }
+        /** Stop the repeating sender (screen change, app paused, key removed). */
+        void cancel() { if (loop != null) { h.removeCallbacks(loop); loop = null; } repeats.remove(this); }
         @Override public boolean onTouch(final View v, MotionEvent e) {
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
@@ -1166,6 +1221,8 @@ public class MainActivity extends Activity {
                     buzz();
                     send(dev, id);
                     if (rep) {
+                        cancel();
+                        repeats.add(this);
                         loop = new Runnable() { public void run() { send(dev, id); h.postDelayed(this, 130); } };
                         h.postDelayed(loop, 450);
                     }
@@ -1173,7 +1230,7 @@ public class MainActivity extends Activity {
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
                     v.setPressed(false);
-                    if (loop != null) h.removeCallbacks(loop);
+                    cancel();
                     return true;
             }
             return true;

@@ -14,6 +14,8 @@ import javax.net.ssl.*;
 class SamsungWs {
     final String ip;
     private final SharedPreferences prefs;
+    /** Pairing token is per TV: two TVs on the same network must not share one. */
+    private final String tokKey;
     private SSLSocket sock;
     private OutputStream out;
     private volatile boolean ready = false, closed = false;
@@ -22,6 +24,7 @@ class SamsungWs {
 
     SamsungWs(Context c, String ip) {
         this.ip = ip;
+        this.tokKey = "samtok_" + ip;
         prefs = c.getSharedPreferences("p", 0);
     }
 
@@ -75,7 +78,7 @@ class SamsungWs {
             sock.startHandshake();
             out = sock.getOutputStream();
             String name = Base64.encodeToString("IRRemote".getBytes("UTF-8"), Base64.NO_WRAP);
-            String token = prefs.getString("sam_token", "");
+            String token = prefs.getString(tokKey, prefs.getString("sam_token", ""));
             String path = "/api/v2/channels/samsung.remote.control?name=" + name + (token.length() > 0 ? "&token=" + token : "");
             byte[] kb = new byte[16]; rnd.nextBytes(kb);
             String req = "GET " + path + " HTTP/1.1\r\nHost: " + ip + ":8002\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
@@ -112,7 +115,7 @@ class SamsungWs {
                 int off = 0;
                 while (off < len) { int r = in.read(data, off, (int) len - off); if (r < 0) throw new EOFException(); off += r; }
                 if (op == 8) break;
-                if (op == 9) { /* ping: ignore */ }
+                if (op == 9) { try { writeFrameOp(0xA, data); } catch (Exception e) { break; } }   // ping -> pong, or the TV drops us
                 if (op == 1) {
                     String m = new String(data, "UTF-8");
                     if (m.contains("ms.channel.connect")) {
@@ -120,7 +123,7 @@ class SamsungWs {
                         if (i >= 0) {
                             int q1 = m.indexOf('"', m.indexOf(':', i) + 1);
                             int q2 = m.indexOf('"', q1 + 1);
-                            if (q1 > 0 && q2 > q1) prefs.edit().putString("sam_token", m.substring(q1 + 1, q2)).apply();
+                            if (q1 > 0 && q2 > q1) prefs.edit().putString(tokKey, m.substring(q1 + 1, q2)).apply();
                         }
                         ready = true;
                     } else if (m.contains("ms.channel.timeOut") || m.contains("ms.error")) {
@@ -134,9 +137,13 @@ class SamsungWs {
     }
 
     private synchronized void writeFrame(String text) throws IOException {
-        byte[] p = text.getBytes("UTF-8");
+        writeFrameOp(0x1, text.getBytes("UTF-8"));
+    }
+
+    private synchronized void writeFrameOp(int opcode, byte[] p) throws IOException {
+        if (out == null) throw new IOException("closed");
         ByteArrayOutputStream f = new ByteArrayOutputStream();
-        f.write(0x81);
+        f.write(0x80 | (opcode & 0x0F));
         if (p.length < 126) f.write(0x80 | p.length);
         else { f.write(0x80 | 126); f.write(p.length >> 8); f.write(p.length & 0xFF); }
         byte[] mask = new byte[4]; rnd.nextBytes(mask);

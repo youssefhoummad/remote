@@ -28,3 +28,11 @@ Signing material (keystore, passwords) is deliberately not part of this reposito
       StarSets.java           StarSat NEC code sets
       Discovery.java          local network scan (SSDP / Roku ECP)
       SamsungWs.java          Samsung TV websocket remote
+
+## Checks
+
+    javac -d /tmp/chk src/com/temzit/remote/Probe.java src/com/temzit/remote/StarSets.java test/Checks.java
+    java -cp /tmp/chk com.temzit.remote.Checks
+
+Covers the NEC frame builder (every generated frame is decoded back to the bytes it was built from),
+both probe candidate lists, and every key code in every StarSat set.
